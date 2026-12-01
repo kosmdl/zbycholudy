@@ -148,6 +148,9 @@ footer{color:var(--mute);font-size:13px}
 .sumAcc b{display:block;font-family:"Space Grotesk",sans-serif;font-size:30px}
 .ktab{font-size:15px;margin-top:10px}.ktab td{padding:5px 6px}.ktab td:first-child,.ktab td:last-child{width:44px;font-weight:600}.ktab td:nth-child(2){text-align:center}
 .keys{display:grid;gap:6px}.keys button{text-align:left;font-weight:500;display:flex;align-items:center;gap:4px}.keys .muted{margin-left:auto}
+.fixedNick{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:20px;min-height:44px;display:inline-flex;align-items:center;color:inherit;text-decoration:none}
+.betNicks .fixedNick{font-size:24px}
+.betNicks{display:flex;flex-wrap:wrap;gap:6px 14px}.betNicks button{margin-left:auto}
 .vline{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
 .vm{min-height:34px;padding:0 9px;font-weight:500;font-size:14px;border-radius:7px;background:var(--bg)}.vm.cur{background:var(--acc);border-color:var(--acc);color:#fff}
 .vnote{background:var(--bg);border-left:4px solid var(--acc);padding:8px 10px;border-radius:6px;font-size:15px}
@@ -184,9 +187,9 @@ footer{color:var(--mute);font-size:13px}
     <div class="clock" id="betClock"></div>
   </div>
   <form class="betNicks" id="betForm" autocomplete="off">
-    <input type="text" id="bA" placeholder="nick pierwszego gracza" aria-label="Pierwszy gracz zakładu" autocapitalize="off" spellcheck="false">
+    <span class="fixedNick" id="bA"></span>
     <span class="vs">vs</span>
-    <input type="text" id="bB" placeholder="nick drugiego gracza" aria-label="Drugi gracz zakładu" autocapitalize="off" spellcheck="false">
+    <span class="fixedNick" id="bB"></span>
     <button type="submit" class="primary" id="betGo">Odśwież</button>
   </form>
   <div class="status" id="betStatus" role="status"></div>
@@ -209,15 +212,11 @@ footer{color:var(--mute);font-size:13px}
 <div class="wrap grid">
   <form class="panel" id="setup" autocomplete="off">
     <h3>Gracze i ustawienia</h3>
-    <label class="f">Nicki z chess.com</label>
+    <label class="f">Gracze</label>
     <div class="players" id="players"></div>
-    <button type="button" class="ghost" id="addPlayer">+ Dodaj gracza</button>
 
-    <label class="f">Które partie</label>
-    <div class="chips">
-      <label><input type="radio" name="mode" value="h2h"> Tylko między nimi</label>
-      <label><input type="radio" name="mode" value="all"> Wszystkie ich partie</label>
-    </div>
+
+    <p class="muted small" style="margin:8px 0 0">Analizowane są wszystkie partie obu graczy, także z innymi rywalami.</p>
 
     <label class="f">Tempo</label>
     <div class="chips" id="classes">
@@ -334,7 +333,8 @@ const plural = n => n === 1 ? 'partia' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 
 const fmt1 = x => x == null || isNaN(x) ? '–' : x.toFixed(1).replace('.', ',');
 
 /* ---------- stan ---------- */
-const DEF = {players:['',''], mode:'h2h', classes:['bullet','blitz','rapid','daily'], months:-1, depth:12, limit:0, auto:15, games:{}};
+const FIXED = ['Kosmiii', 'DiCapriooo'];  // gracze wpisani na stałe
+const DEF = {players:['',''], mode:'all', classes:['bullet','blitz','rapid','daily'], months:-1, depth:12, limit:0, auto:15, games:{}};
 let S = DEF;
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign({}, DEF, JSON.parse(raw)); } catch (e) {}
 function save(){
@@ -637,7 +637,7 @@ function render(){
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const rows = Object.values(st).map(s => ({...s, mAcc: mean(s.acc), mAcpl: mean(s.acpl), form: mean(s.acc.slice(-10))}))
     .sort((a, b) => (b.mAcc ?? -1) - (a.mAcc ?? -1));
-  const h2h = S.mode === 'h2h';
+  const h2h = true;  // Elo liczone z partii między graczami
   $('ranking').innerHTML = !P.length ? '<div class="empty">Wpisz nicki graczy po lewej i kliknij „Pobierz i analizuj”.</div>' :
     !G.length ? '<div class="empty">Brak przeanalizowanych partii w wybranym zakresie. Kliknij „Pobierz i analizuj”.</div>' :
     '<div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Gracz</th><th class="n">Dokładność</th><th class="n">Śr. strata</th><th class="n">W–R–P</th><th class="n">Błędy na partię</th>' + (h2h ? '<th class="n">Elo H2H</th>' : '') + '</tr></thead><tbody>' +
@@ -749,7 +749,7 @@ function fillGame(d){
 
 /* ---------- zakład ---------- */
 S.bet = Object.assign({a: '', b: '', start: new Date(2026, 10, 30).getTime(), end: new Date(2027, 0, 1).getTime(), min: 0, data: {}, upd: 0}, S.bet || {});
-if (!S.bet.a && !S.bet.b) { S.bet.a = S.players[0] || ''; S.bet.b = S.players[1] || ''; }
+S.players = FIXED.slice(); S.bet.a = FIXED[0]; S.bet.b = FIXED[1]; S.mode = 'all';
 let betBusy = false;
 const signed = d => (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(Math.round(d));
 const dCls = d => d > 0 ? 'up' : d < 0 ? 'down' : 'flat';
@@ -814,7 +814,7 @@ function betRows(){
 }
 
 function renderBet(){
-  $('bA').value = S.bet.a; $('bB').value = S.bet.b;
+  $('bA').textContent = FIXED[0]; $('bB').textContent = FIXED[1];
   $('bStart').value = toInput(S.bet.start); $('bEnd').value = toInput(S.bet.end); $('bMin').value = S.bet.min;
   const now = Date.now(), ended = now >= S.bet.end, rows = betRows();
   // zegar
@@ -887,7 +887,7 @@ function drawBet(rows, ready){
 }
 
 function betRead(){
-  S.bet.a = $('bA').value.trim(); S.bet.b = $('bB').value.trim();
+  S.bet.a = FIXED[0]; S.bet.b = FIXED[1];
   const s = new Date($('bStart').value).getTime(), e = new Date($('bEnd').value).getTime();
   if (s && e && e > s) { S.bet.start = s; S.bet.end = e; }
   S.bet.min = +$('bMin').value; save();
@@ -1237,14 +1237,12 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-rv]'
 
 /* ---------- formularz ---------- */
 function renderPlayers(){
-  $('players').innerHTML = S.players.map((p, i) =>
-    '<div class="prow"><span class="dot" style="background:' + COLORS[i % COLORS.length] + '"></span>' +
-    '<input type="text" id="p' + i + '" value="' + esc(p) + '" placeholder="nick ' + (i + 1) + '" aria-label="Nick gracza ' + (i + 1) + '" autocapitalize="off" spellcheck="false">' +
-    (S.players.length > 2 ? '<button type="button" class="ghost" data-rm="' + i + '" aria-label="Usuń gracza">✕</button>' : '') + '</div>').join('');
+  $('players').innerHTML = FIXED.map((p, i) =>
+    '<div class="prow"><span class="dot" style="background:' + COLORS[i % COLORS.length] + '"></span><a class="fixedNick" href="https://www.chess.com/member/' + esc(p) + '" target="_blank" rel="noopener">' + esc(p) + '</a></div>').join('');
 }
 function readForm(){
-  S.players = S.players.map((_, i) => $('p' + i).value.trim());
-  S.mode = document.querySelector('input[name=mode]:checked').value;
+  S.players = FIXED.slice();
+  S.mode = 'all';
   S.classes = [...document.querySelectorAll('#classes input:checked')].map(x => x.value);
   S.months = +$('months').value; S.depth = +$('depth').value; S.limit = +$('limit').value; S.auto = +$('auto').value;
   save();
@@ -1252,7 +1250,6 @@ function readForm(){
 function fillForm(){
   renderPlayers();
   $('optSince').textContent = 'Od startu zakładu (' + dfmt(S.bet.start, {day: 'numeric', month: 'short', year: 'numeric'}) + ')';
-  document.querySelector('input[name=mode][value=' + S.mode + ']').checked = true;
   document.querySelectorAll('#classes input').forEach(x => x.checked = S.classes.includes(x.value));
   $('months').value = S.months; $('depth').value = S.depth; $('limit').value = S.limit; $('auto').value = S.auto;
 }
@@ -1261,8 +1258,6 @@ function setAuto(){ clearInterval(timer); if (S.auto > 0) timer = setInterval(()
 
 $('setup').addEventListener('submit', e => { e.preventDefault(); run(); });
 $('stop').addEventListener('click', () => { stopFlag = true; engines.forEach(e => e.kill()); });
-$('addPlayer').addEventListener('click', () => { readForm(); if (S.players.length < 6) { S.players.push(''); renderPlayers(); $('p' + (S.players.length - 1)).focus(); } });
-$('players').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; readForm(); S.players.splice(+b.dataset.rm, 1); renderPlayers(); save(); render(); });
 $('setup').addEventListener('change', () => { readForm(); setAuto(); render(); });
 $('fPlayer').addEventListener('change', () => renderGames());
 $('fSort').addEventListener('change', () => renderGames());
@@ -1281,7 +1276,7 @@ $('exp').addEventListener('click', () => dlg('Eksport danych', 'Skopiuj ten teks
   a.download = 'ranking-szachowy-' + new Date().toISOString().slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); a.remove();
 }));
 $('imp').addEventListener('click', () => dlg('Import danych', 'Wklej wcześniej wyeksportowany tekst. Partie zostaną dołączone do obecnych.', '', 'Importuj', () => {
-  try { const d = JSON.parse($('dlgX').value); Object.assign(S.games, d.games || {}); if (d.players) S.players = d.players; if (d.bet) S.bet = Object.assign(S.bet, d.bet); save(); renderBet(); cache.clear(); fillForm(); render(); close(); setStatus('Zaimportowano dane.'); }
+  try { const d = JSON.parse($('dlgX').value); Object.assign(S.games, d.games || {}); if (d.bet) { Object.assign(S.bet, d.bet); S.bet.a = FIXED[0]; S.bet.b = FIXED[1]; } save(); renderBet(); cache.clear(); fillForm(); render(); close(); setStatus('Zaimportowano dane.'); }
   catch (e) { $('dlgP').textContent = 'To nie jest poprawny eksport — sprawdź, czy skopiowano cały tekst.'; }
 }));
 let wipeArmed = false;
