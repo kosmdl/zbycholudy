@@ -271,7 +271,7 @@ footer{color:var(--mute);font-size:13px}
 <section class="band" style="padding-top:0">
 <div class="wrap">
   <footer>
-    <p>Dokładność liczona otwartą metodą Lichess (zmiana szans na wygraną po każdym ruchu), dlatego może się różnić od „Accuracy” z chess.com — tę, jeśli istnieje dla partii, pokazujemy obok w nawiasie. Wyniki są zapisywane w tej przeglądarce.</p>
+    <p>Dokładność liczona tak jak „Accuracy” na chess.com: każdy ruch dostaje ocenę według tego, o ile obniżył szanse na wygraną, a wynik partii to średnia z ruchów. Wzór dopasowałem do ocen chess.com z 72 waszych partii, ale nie jest identyczny (chess.com używa mocniejszego silnika i własnego modelu), więc różnice rzędu kilku punktów są normalne. Ocena chess.com, jeśli istnieje, jest pokazana obok. Wyniki są zapisywane w tej przeglądarce.</p>
     <div class="actions">
       <button type="button" id="exp">Eksportuj dane</button>
       <button type="button" id="imp">Importuj dane</button>
@@ -342,39 +342,34 @@ function save(){
   catch (e) { setStatus('Brak miejsca w pamięci przeglądarki — wyeksportuj dane i wyczyść stare partie.', true); return false; }
 }
 
-/* ---------- matematyka dokładności (metoda Lichess) ---------- */
+/* ---------- matematyka dokładności ----------
+   Skalibrowane na 72 partiach Kosmiii i DiCapriooo z oceną „Accuracy” z chess.com:
+   ocena ruchu = 100·e^(−ACC_DECAY·spadek szans), dokładność partii = zwykła średnia ruchów.
+   Progi ocen ruchów jak w chess.com (spadek oczekiwanych punktów: 2 / 5 / 10 / 20). */
+const ACC_DECAY = 0.155;
+const TH = {exc: 2, good: 5, inacc: 10, mist: 20};
 const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamp(cp, -1000, 1000))) - 1);
-const moveAcc = (before, after) => after >= before ? 100 :
-  clamp(103.1668100711649 * Math.exp(-0.04354415386753951 * (before - after)) - 3.166924740191411 + 1, 0, 100);
-const std = a => { const m = a.reduce((s,x)=>s+x,0)/a.length; return Math.sqrt(a.reduce((s,x)=>s+(x-m)**2,0)/a.length); };
+const moveAcc = drop => drop <= 0 ? 100 : 100 * Math.exp(-ACC_DECAY * drop);
 
 function analyse(g){
   const ev = g.ev, n = ev.length - 1, W = ev.map(winPct);
-  const ws = clamp(Math.floor(n / 10), 2, 8);
-  const side = {w:{acc:[],wt:[],loss:0,cnt:0,c:[0,0,0]}, b:{acc:[],wt:[],loss:0,cnt:0,c:[0,0,0]}};
+  const side = {w:{acc:[],loss:0,cnt:0,c:[0,0,0]}, b:{acc:[],loss:0,cnt:0,c:[0,0,0]}};
   const marks = [], drops = [], U = g.ucis;
   for (let i = 0; i < n; i++) {
-    const col = (i % 2 === 0) === g.fw ? 'w' : 'b';
-    const k = i < ws - 2 ? 0 : i - (ws - 2);
-    const weight = clamp(std(W.slice(k, k + ws)), 0.5, 12);
-    const j = U && i + 1 < n && g.best[i + 1] && g.best[i + 1] === U[i + 1] ? i + 2 : i + 1;  // odpowiedź rywala = najlepsza → ocena o ruch głębsza
-    const before = col === 'w' ? W[i] : 100 - W[i], after = col === 'w' ? W[j] : 100 - W[j];
-    const s = side[col];
-    s.acc.push(moveAcc(before, after)); s.wt.push(weight);
-    const e0 = clamp(ev[i], -1000, 1000), e1 = clamp(ev[j], -1000, 1000);
+    const col = (i % 2 === 0) === g.fw ? 'w' : 'b', s = side[col];
+    const pov = x => col === 'w' ? x : 100 - x;
+    // dokładność: ocena zaraz po ruchu (tak jak chess.com)
+    s.acc.push(moveAcc(pov(W[i]) - pov(W[i + 1])));
+    const e0 = clamp(ev[i], -1000, 1000), e1 = clamp(ev[i + 1], -1000, 1000);
     s.loss += Math.max(0, col === 'w' ? e0 - e1 : e1 - e0); s.cnt++;
-    const drop = before - after; drops.push(drop);
-    const m = drop >= 15 ? 'b' : drop >= 10 ? 'm' : drop >= 5 ? 'i' : '';
+    // ocena ruchu: jeśli rywal odpowiedział najlepszym ruchem, patrzymy o ruch głębiej (płytka analiza nie przeoczy kombinacji)
+    const j = U && i + 1 < n && g.best[i + 1] && g.best[i + 1] === U[i + 1] ? i + 2 : i + 1;
+    const drop = pov(W[i]) - pov(W[j]); drops.push(drop);
+    const m = drop >= TH.mist ? 'b' : drop >= TH.inacc ? 'm' : drop >= TH.good ? 'i' : '';
     if (m) s.c[m === 'i' ? 0 : m === 'm' ? 1 : 2]++;
     marks.push(m);
   }
-  const fin = s => {
-    if (!s.acc.length) return {acc:null, acpl:null, c:s.c};
-    const wsum = s.wt.reduce((a,b)=>a+b,0);
-    const wm = s.acc.reduce((a,x,i)=>a+x*s.wt[i],0) / wsum;
-    const hm = s.acc.length / s.acc.reduce((a,x)=>a+1/Math.max(x,1),0);
-    return {acc:(wm + hm) / 2, acpl:s.loss / s.cnt, c:s.c};
-  };
+  const fin = s => !s.acc.length ? {acc:null, acpl:null, c:s.c} : {acc: s.acc.reduce((a, x) => a + x, 0) / s.acc.length, acpl: s.loss / s.cnt, c: s.c};
   return {w:fin(side.w), b:fin(side.b), marks, drops, W};
 }
 
@@ -927,7 +922,7 @@ function prepReview(g){
     const white = (i % 2 === 0) === g.fw, drop = a.drops[i];
     const after = (white ? W[i] : 100 - W[i]) - drop;
     let k = legal[i] === 1 ? 'forced' : g.best[i] && g.best[i] === ucis[i] ? 'best' :
-      drop < 2 ? 'exc' : drop < 5 ? 'good' : drop < 10 ? 'inacc' : drop < 15 ? 'mist' : 'blun';
+      drop < TH.exc ? 'exc' : drop < TH.good ? 'good' : drop < TH.inacc ? 'inacc' : drop < TH.mist ? 'mist' : 'blun';
     if ((k === 'mist' || k === 'blun') && ['mist', 'blun'].includes(kinds[i - 1]) && after >= 40) k = 'miss';
     kinds.push(k);
   }
